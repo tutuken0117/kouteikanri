@@ -380,6 +380,18 @@ table.kt .del:hover{color:var(--c-actual)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
+/* 印刷プレビュー（画面のときだけ。印刷そのものには影響させない） */
+.pvbar{display:none}
+@media screen{
+  body.pvmode .pvbar{display:flex;position:fixed;top:0;left:0;right:0;z-index:200;align-items:center;gap:10px;padding:8px 14px;
+    background:var(--c-chrome);color:var(--c-chrome-t);border-bottom:1px solid var(--c-chrome-line);box-shadow:0 1px 12px rgba(0,0,0,.3)}
+  body.pvmode .pvbar b{font-family:var(--f-disp);font-size:14px;letter-spacing:.1em}
+  html body.pvmode{background:#58616C!important;padding:64px 0 0!important;overflow:hidden}
+  /* 印刷と同じ寸法で組んだ用紙を、見た目だけ縮小して表示する（zoomだと罫線の丸めで印刷とずれる） */
+  body.pvmode .stage,body.pvmode .kanri{transform:scale(var(--pvs,1));transform-origin:0 0;
+    margin:0 0 0 calc((100vw - var(--pw) * var(--pvs,1)) / 2);background:#fff;box-shadow:0 8px 32px rgba(0,0,0,.45)}
+}
+
 /* 工程管理表の印刷用（印刷の間だけ body に付く） */
 .kprint-only{display:none}
 .kprint .kwrap{overflow:visible;max-height:none;width:max-content}
@@ -417,7 +429,7 @@ table.kt .del:hover{color:var(--c-actual)}
   body:not(.kprint) .kanri,body.kprint .stage{display:none!important}
   /* 余白は @page ではなく用紙サイズの枠の中で中央寄せして確保する（印刷ダイアログの余白設定に左右されない） */
   .stage{padding:0;display:flex;align-items:center;justify-content:center;width:var(--pw);height:calc(var(--ph) - 1mm);overflow:hidden}
-  .kanri{padding:8mm;width:var(--pw);height:calc(var(--ph) - 1mm);overflow:hidden}
+  .kanri{padding:8mm 20mm;width:var(--pw);height:calc(var(--ph) - 1mm);overflow:hidden}
   .kbar .mini,.knote2,table.kt .del{display:none!important}
   .kprint-only{display:inline}
   .kwrap{margin:0 auto}
@@ -472,6 +484,14 @@ table.kt .del:hover{color:var(--c-actual)}
       <button class="btn primary" id="btnPrint">PDF出力 / 印刷</button>
     </div>
   </header>
+
+  <div class="pvbar" id="pvBar">
+    <b>印刷プレビュー</b>
+    <span class="hint">A3横 ／ 左右の余白 20mm（パンチ穴用）</span>
+    <span class="spacer"></span>
+    <button class="btn primary" id="pvPrint">印刷する（PDF保存もここから）</button>
+    <button class="btn" id="pvClose">閉じる</button>
+  </div>
 
   <div class="stage" id="stage">
     <div class="print-wrap" id="printWrap" style="width:100%">
@@ -1338,7 +1358,7 @@ $('#inspClose').addEventListener('click',deselect);
 window.addEventListener('keydown',e=>{
   const tag=(e.target.tagName||'').toLowerCase();
   if(tag==='input'||tag==='textarea'){ if(e.key==='Escape') e.target.blur(); return; }
-  if(e.key==='Escape'){ closeModal(); deselect(); }
+  if(e.key==='Escape'){ if(previewOpen){ closePreview(); return; } closeModal(); deselect(); }
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); e.shiftKey?redo():undo(); return; }
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); return; }
 
@@ -1641,6 +1661,7 @@ function syncFromItems(){
 const pageStyle=document.createElement('style');
 (document.head||document.body).appendChild(pageStyle);
 const PAPER={A3:{w:420,h:297},A4:{w:297,h:210}};
+const MARGIN_X=20, MARGIN_Y=8;   /* 印刷の余白(mm)：左右はパンチ穴用に広め、上下は最小限 */
 function setPageCSS(){
   const p=state.opts.paper==='A4'?'A4':'A3', P=PAPER[p];
   pageStyle.textContent='@page{ size:'+p+' landscape; margin:0; } :root{--pw:'+P.w+'mm;--ph:'+P.h+'mm}';
@@ -1667,8 +1688,8 @@ function prepareKanriPrint(){
   $('#kTitle').textContent=(state.meta.name||'')+'　'+state.meta.start.replace(/-/g,'/')+' 〜 '+state.meta.end.replace(/-/g,'/');
   const tb=wrap.querySelector('table');
   if(tb){
-    const P=PAPER[state.opts.paper]||PAPER.A3, mm=96/25.4, margin=8;
-    const availW=(P.w-margin*2)*mm, availH=(P.h-margin*2-1)*mm-($('.kbar').offsetHeight+12);
+    const P=PAPER[state.opts.paper]||PAPER.A3, mm=96/25.4;
+    const availW=(P.w-MARGIN_X*2)*mm, availH=(P.h-MARGIN_Y*2-1)*mm-($('.kbar').offsetHeight+12);
     let k=Math.min(availW/tb.offsetWidth,availH/tb.offsetHeight,1)*0.99;
     wrap.style.zoom=k.toFixed(5);
     // 縮小すると罫線の丸めで表が少し広がるため、実寸を測って補正する
@@ -1685,8 +1706,8 @@ function preparePrint(){
   const sheet=$('#sheet'), wrap=$('#printWrap');
   sheet.style.transform='none'; sheet.style.zoom=''; wrap.style.width=''; wrap.style.height='';
   if(screenCw==null) screenCw=state.opts.cw;
-  const P=PAPER[state.opts.paper]||PAPER.A3, mm=96/25.4, margin=8;
-  const availW=(P.w-margin*2)*mm, availH=(P.h-margin*2)*mm;
+  const P=PAPER[state.opts.paper]||PAPER.A3, mm=96/25.4;
+  const availW=(P.w-MARGIN_X*2)*mm, availH=(P.h-MARGIN_Y*2)*mm;
   const leftw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--leftw'))||252;
   // 用紙幅ぴったりの列幅にする
   state.opts.cw=Math.round(clamp((availW-leftw-2)/Math.max(1,days.length),0.9,44)*100)/100;
@@ -1736,11 +1757,40 @@ function restorePrint(){
   setGeom(BASE_ROWH,BASE_CURVEH); render(); applyScreenZoom(); printed=false;
 }
 window.addEventListener('beforeprint',preparePrint);
-window.addEventListener('afterprint',()=>{ setTimeout(restorePrint,80); });
-$('#btnPrint').addEventListener('click',()=>{
-  deselect(); preparePrint();
-  setTimeout(()=>{ window.print(); setTimeout(()=>{ if(printed) restorePrint(); },400); },60);
-});
+window.addEventListener('afterprint',()=>{ setTimeout(()=>{ if(previewOpen) closePreview(); else restorePrint(); },80); });
+
+/* ---------- 印刷プレビュー：印刷用のレイアウトを用紙の大きさのまま画面に表示する ---------- */
+let pvStyle=null, previewOpen=false;
+function printRulesText(){
+  let css='';
+  for(const ss of document.styleSheets){
+    let rules; try{ rules=ss.cssRules; }catch(e){ continue; }
+    for(const r of rules){ if(r.type===CSSRule.MEDIA_RULE && r.conditionText==='print'){ for(const q of r.cssRules) css+=q.cssText+'\n'; } }
+  }
+  return css;
+}
+function fitPreview(){
+  const P=PAPER[state.opts.paper]||PAPER.A3, mm=96/25.4;
+  const s=Math.min((window.innerWidth-48)/(P.w*mm),(window.innerHeight-96)/(P.h*mm),1);
+  document.documentElement.style.setProperty('--pvs',Math.max(0.2,s).toFixed(4));
+}
+function openPreview(){
+  deselect(); closeModal(); preparePrint();
+  // 本体のスタイルより後ろに置き、同じ強さの指定では印刷用が勝つようにする
+  pvStyle=document.createElement('style'); pvStyle.textContent=printRulesText(); document.body.appendChild(pvStyle);
+  document.body.classList.add('pvmode'); previewOpen=true; fitPreview(); window.scrollTo(0,0);
+}
+function closePreview(){
+  if(!previewOpen) return;
+  previewOpen=false;
+  if(pvStyle){ pvStyle.remove(); pvStyle=null; }
+  document.body.classList.remove('pvmode');
+  restorePrint();
+}
+$('#btnPrint').addEventListener('click',openPreview);
+$('#pvPrint').addEventListener('click',()=>window.print());
+$('#pvClose').addEventListener('click',closePreview);
+window.addEventListener('resize',()=>{ if(previewOpen) fitPreview(); });
 
 /* ============================================================ 保存 */
 const KEY='koutei-builder-v5';
@@ -1985,7 +2035,7 @@ function openHelpModal(){
       '<dt>設定 → 文字の書体・大きさ</dt><dd>ゴシック・明朝・丸ゴシックと文字サイズを選べます。文字が切れるときは小さくしてください</dd>'+
       '<dt>設定 → 休日カレンダー</dt><dd>週休1日／週休2日／4週6休、祝日、現場カレンダーの貼り付け、1日単位の追加・除外</dd>'+
       '<dt>検査</dt><dd>工期末から指定日数（既定14日）を検査期間として自動で確保します</dd>'+
-      '<dt>PDF出力 / 印刷</dt><dd>A3横 1 枚に自動で収めます。用紙を変えたいときはプリンターのプロパティで指定してください</dd>'+
+      '<dt>PDF出力 / 印刷</dt><dd>まず印刷プレビューが開き、仕上がりを用紙の形で確認できます。「印刷する」で印刷（PDF保存も同じ画面から）、「閉じる」か<kbd>Esc</kbd>で元に戻ります。A3横 1 枚に自動で収め、左右にパンチ穴用の余白 20mm を取ります</dd>'+
     '</dl>'+
     '<div class="row"><button class="mini" onclick="document.getElementById(\'veil\').classList.remove(\'show\')">閉じる</button></div>');
 }
