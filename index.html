@@ -893,6 +893,7 @@ function renderRows(){
   L.appendChild(lf); B.appendChild(bf);
 }
 
+const BAND_DONE_DAYS=14;   /* 下限が100%に達する期限（工期末から遡る日数） */
 function curveGeom(){
   const h=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--curveh'))||150;
   const padT=15,padB=15;
@@ -935,15 +936,24 @@ function renderCurve(){
   [0,25,50,75,100].forEach(p=>{ s+='<line x1="0" y1="'+y(p).toFixed(1)+'" x2="'+w+'" y2="'+y(p).toFixed(1)+'" stroke="var(--c-line'+((p===0||p===100)?'-mid':'')+')" stroke-width="1"/>'; });
   segs.forEach(g=>{ if(g.i0>0) s+='<line x1="'+(g.i0*cw)+'" y1="0" x2="'+(g.i0*cw)+'" y2="'+h+'" stroke="var(--c-line-strong)" stroke-width="1" opacity=".5"/>'; });
 
-  // 上下限（前後10%ずらし）
+  // 上下限（予定出来高の ±bandPct ポイント。0〜100%で頭打ち）
+  // 下限は、予定が100%に達した時点から工期末の BAND_DONE_DAYS 日前に100%となるよう直線で引き上げる
   if(state.opts.band && state.opts.bandPct>0 && pts.length>1){
-    const tol=Math.max(1,Math.round(pts.length*state.opts.bandPct/100));
-    let pu='0,'+y(0).toFixed(1), pl='0,'+y(0).toFixed(1);
-    pts.forEach((p,k)=>{
-      const x=((p.i+1)*cw).toFixed(1);
-      pu+=' '+x+','+y(pts[Math.min(pts.length-1,k+tol)].plan).toFixed(1);
-      pl+=' '+x+','+y(k-tol<0?0:pts[k-tol].plan).toFixed(1);
-    });
+    const tol=state.opts.bandPct;
+    let pu='0,'+y(0).toFixed(1);
+    pts.forEach(p=>{ pu+=' '+((p.i+1)*cw).toFixed(1)+','+y(Math.min(100,p.plan+tol)).toFixed(1); });
+    const lo=pts.map(p=>({i:p.i, v:Math.max(0,p.plan-tol)}));
+    const dIdx=Math.max(0,days.length-1-BAND_DONE_DAYS), ka=pts.findIndex(p=>p.plan>=99.95);
+    if(ka>=0){
+      const ia=lo[ka].i, va=lo[ka].v;
+      lo.forEach(q=>{
+        if(q.i<=ia) return;
+        q.v = q.i>=dIdx ? 100 : Math.max(q.v, va+(100-va)*(q.i-ia)/(dIdx-ia));
+      });
+      if(ia<dIdx && !lo.some(q=>q.i===dIdx)){ lo.push({i:dIdx,v:100}); lo.sort((a,b)=>a.i-b.i); }
+    }
+    let pl='0,'+y(0).toFixed(1);
+    lo.forEach(q=>{ pl+=' '+((q.i+1)*cw).toFixed(1)+','+y(q.v).toFixed(1); });
     s+='<polygon points="'+pu+' '+pl.split(' ').reverse().join(' ')+'" fill="var(--c-band)" fill-opacity=".10"/>';
     s+='<polyline points="'+pu+'" fill="none" stroke="var(--c-band)" stroke-width="1" stroke-dasharray="3 3" opacity=".85"/>';
     s+='<polyline points="'+pl+'" fill="none" stroke="var(--c-band)" stroke-width="1" stroke-dasharray="3 3" opacity=".85"/>';
@@ -1957,7 +1967,7 @@ function openHelpModal(){
       '<dt>予定</dt><dd>工種の比率と線の配置から週単位で自動計算します</dd>'+
       '<dt>週ごとの入力</dt><dd>表の下にある水色の欄（印刷されません）に週末の累計%を直接入れて線を上書きできます。空欄にすると工程管理表の数量、それも無ければ工程線の配置から自動計算します</dd>'+
       '<dt>月の数字</dt><dd>週の線から自動で算出され、こちらだけが印刷されます</dd>'+
-      '<dt>上下限</dt><dd>予定線を前後10%ずらした許容限界です</dd>'+
+      '<dt>上下限</dt><dd>各時点の予定出来高の±10%（ポイント）を許容範囲として示します。下限は予定が100%に達した後、工期末の2週間前までに100%となるよう引き上げます</dd>'+
     '</dl>'+
     '<div class="help-sec">休日・検査期間・印刷</div><dl class="help-grid">'+
       '<dt>設定 → 文字の書体・大きさ</dt><dd>ゴシック・明朝・丸ゴシックと文字サイズを選べます。文字が切れるときは小さくしてください</dd>'+
