@@ -378,6 +378,8 @@ table.kt .del:hover{color:var(--c-actual)}
 .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);z-index:120;background:var(--c-chrome);color:var(--c-chrome-t);
   border:1px solid var(--c-chrome-line);padding:8px 16px;border-radius:3px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.drop-tip{position:fixed;inset:14px;z-index:130;display:flex;align-items:center;justify-content:center;pointer-events:none;border:3px dashed var(--c-accent,#e07b2a);border-radius:14px;background:rgba(0,0,0,.45);color:#fff;font-size:22px;font-weight:700}
+@media print{.drop-tip{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* 印刷プレビュー（画面のときだけ。印刷そのものには影響させない） */
@@ -1963,10 +1965,42 @@ function openCalModal(){
 }
 
 /* ---------- データ ---------- */
+function loadDataText(txt){
+  try{
+    const o=JSON.parse(txt); if(!o.rows) throw 0;
+    Object.assign(state.meta,o.meta||{}); Object.assign(state.opts,o.opts||{});
+    if(o.cal) Object.assign(state.cal,o.cal);
+    state.rows=o.rows.map(r=>({acts:[],...r})); state.actual=o.actual||{};
+    state.wplan=o.wplan||{}; state.wact=o.wact||{}; state.texts=o.texts||[];
+    state.items=o.items||[]; state.iplan=o.iplan||{}; state.iact=o.iact||{};
+    migrateNotes(); forceFixedOpts(); applyMeta(); syncToggles(); setPageCSS(); applyFont(); sel=null; selText=null;
+    setView(state.opts.view||'chart'); save(); toast('読み込みました');
+    return true;
+  }catch(e){ toast('データの形式が正しくありません'); return false; }
+}
+/* 保存しておいた .json を画面にドラッグ＆ドロップすると、そのまま読み込む */
+(function(){
+  const isFile=e=>e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  let tip=null, depth=0;
+  const showTip=on=>{
+    if(on && !tip){ tip=document.createElement('div'); tip.className='drop-tip'; tip.textContent='ここに離すと工程表データ（.json）を読み込みます'; document.body.appendChild(tip); }
+    if(!on && tip){ tip.remove(); tip=null; }
+  };
+  window.addEventListener('dragenter',e=>{ if(!isFile(e)) return; e.preventDefault(); depth++; showTip(true); });
+  window.addEventListener('dragover',e=>{ if(!isFile(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; });
+  window.addEventListener('dragleave',e=>{ if(!isFile(e)) return; if(--depth<=0){ depth=0; showTip(false); } });
+  window.addEventListener('drop',e=>{
+    if(!isFile(e)) return; e.preventDefault(); depth=0; showTip(false);
+    const f=e.dataTransfer.files[0]; if(!f) return;
+    if(!/\.json$/i.test(f.name)){ toast('.json ファイルをドロップしてください'); return; }
+    if(!confirm('「'+f.name+'」を読み込みます。いまの画面の内容は置き換わります。よろしいですか？')) return;
+    const rd=new FileReader(); rd.onload=()=>{ if(loadDataText(rd.result)) closeModal(); }; rd.readAsText(f);
+  });
+})();
 function openDataModal(){
   openModal(
     '<h2>データの保存・読込</h2>'+
-    '<p>下のテキストをコピーして保管すれば、いつでもこの工程表を復元できます。貼り付けて「読込」で復元します。編集内容はこのブラウザに自動保存されています。</p>'+
+    '<p>下のテキストをコピーして保管すれば、いつでもこの工程表を復元できます。貼り付けて「読込」で復元します。保存した .json ファイルは、画面のどこにドラッグ＆ドロップしても読み込めます。編集内容はこのブラウザに自動保存されています。</p>'+
     '<textarea id="dataArea" spellcheck="false" style="height:210px"></textarea>'+
     '<div class="row">'+
       '<button class="mini" id="dCopy">コピー</button><button class="mini" id="dLoad">読込</button>'+
@@ -1978,16 +2012,7 @@ function openDataModal(){
   $('#dCopy').onclick=()=>{ const a=$('#dataArea'); a.select();
     (navigator.clipboard?navigator.clipboard.writeText(a.value):Promise.reject()).then(()=>toast('コピーしました'),
       ()=>{ try{document.execCommand('copy');toast('コピーしました');}catch(e){toast('手動でコピーしてください');} }); };
-  $('#dLoad').onclick=()=>{ try{
-      const o=JSON.parse($('#dataArea').value); if(!o.rows) throw 0;
-      Object.assign(state.meta,o.meta||{}); Object.assign(state.opts,o.opts||{});
-      if(o.cal) Object.assign(state.cal,o.cal);
-      state.rows=o.rows.map(r=>({acts:[],...r})); state.actual=o.actual||{};
-      state.wplan=o.wplan||{}; state.wact=o.wact||{}; state.texts=o.texts||[];
-      state.items=o.items||[]; state.iplan=o.iplan||{}; state.iact=o.iact||{};
-      migrateNotes(); forceFixedOpts(); applyMeta(); syncToggles(); setPageCSS(); applyFont(); sel=null; selText=null;
-      setView(state.opts.view||'chart'); save(); closeModal(); toast('読み込みました');
-    }catch(e){ toast('データの形式が正しくありません'); } };
+  $('#dLoad').onclick=()=>{ if(loadDataText($('#dataArea').value)) closeModal(); };
   $('#dFile').onclick=()=>{ try{
       const a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,1)],{type:'application/json'}));
