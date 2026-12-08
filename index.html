@@ -750,9 +750,12 @@ function computeCurve(){
   const total=state.rows.reduce((s,r)=>s+(Number(r.weight)||0),0);
   if(total>0){
     const shape = state.opts.shape==='s' ? (x=>x*x*(3-2*x)) : (x=>x);
+    const linear=x=>x;
     state.rows.forEach(r=>{
       const w=(Number(r.weight)||0)/total;
       if(!w||!r.tasks.length) return;
+      // 諸経費などは工期中に均等に発生するので、S字ではなく日割り（直線）で計上する
+      const shp = /共通仮設費|現場管理費|一般管理費|諸経費|現場経費/.test(r.name||'') ? linear : shape;
       const segsL=r.tasks.map(t=>{
         let a=clamp(idxOf(t.s),0,n-1), b=clamp(idxOf(t.e),0,n-1);
         if(b<a){const x=a;a=b;b=x;}
@@ -764,7 +767,7 @@ function computeCurve(){
       const grand=segsL.reduce((s,l)=>s+l.length,0)||1;
       segsL.forEach(list=>{
         const share=w*(list.length/grand), m=list.length;
-        list.forEach((di,k)=>{ daily[di]+=share*(shape((k+1)/m)-shape(k/m)); });
+        list.forEach((di,k)=>{ daily[di]+=share*(shp((k+1)/m)-shp(k/m)); });
       });
     });
   }
@@ -960,6 +963,11 @@ function valueAt(pts,dayIdx,field){
   }
   return prev[field];
 }
+/* 月末の予定累計：週ごとの手入力や管理表からの算出がなければ日ごとの累計をそのまま使う（週の途中の月末でもずれない） */
+function planAtMonthEnd(pts,dayIdx){
+  if(pts.every(p=>p.plan===p.auto) && !(derivedWeekly()||{}).anyP){ const c=computeCurve(); return c[dayIdx]||0; }
+  return valueAt(pts,dayIdx,'plan');
+}
 function interp(v0,i0,i1,v1,x){ if(i1===i0) return v1; return v0+(v1-v0)*((x-i0)/(i1-i0)); }
 function renderCurve(){
   const cw=state.opts.cw, w=W(), G=curveGeom(), y=G.y, h=G.h;
@@ -969,7 +977,9 @@ function renderCurve(){
   [0,25,50,75,100].forEach(p=>{ s+='<line x1="0" y1="'+y(p).toFixed(1)+'" x2="'+w+'" y2="'+y(p).toFixed(1)+'" stroke="var(--c-line'+((p===0||p===100)?'-mid':'')+')" stroke-width="1"/>'; });
 
   // 上下限（予定出来高の ±bandPct ポイント。0〜100%で頭打ち）
-  // 下限は、予定が100%に達した時点から工期末の BAND_DONE_DAYS 日前に100%となるよう直線で引き上げる
+  // 下限は、予定が100%に達した時点から工期末の BAND_DONE_DAYS 日前に100%となるよう直線で引き上げる。
+  // 予定自体がその期限より後に100%となる場合（諸経費を工期末まで日割りした場合など）は、
+  // 下限が予定を上回らないよう、期限の時点から予定が100%になる日に向けて引き上げる
   if(state.opts.band && state.opts.bandPct>0 && pts.length>1){
     const tol=state.opts.bandPct;
     let pu='0,'+y(0).toFixed(1);
@@ -977,12 +987,15 @@ function renderCurve(){
     const lo=pts.map(p=>({i:p.i, v:Math.max(0,p.plan-tol)}));
     const dIdx=Math.max(0,days.length-1-BAND_DONE_DAYS), ka=pts.findIndex(p=>p.plan>=99.95);
     if(ka>=0){
-      const ia=lo[ka].i, va=lo[ka].v;
+      const ia=lo[ka].i, T=Math.max(dIdx,ia);
+      let s=ka;
+      if(ia>dIdx){ s=0; lo.forEach((q,k)=>{ if(q.i<=dIdx) s=k; }); }
+      const si=lo[s].i, va=lo[s].v;
       lo.forEach(q=>{
-        if(q.i<=ia) return;
-        q.v = q.i>=dIdx ? 100 : Math.max(q.v, va+(100-va)*(q.i-ia)/(dIdx-ia));
+        if(q.i<=si) return;
+        q.v = q.i>=T ? 100 : Math.max(q.v, va+(100-va)*(q.i-si)/(T-si));
       });
-      if(ia<dIdx && !lo.some(q=>q.i===dIdx)){ lo.push({i:dIdx,v:100}); lo.sort((a,b)=>a.i-b.i); }
+      if(si<T && !lo.some(q=>q.i===T)){ lo.push({i:T,v:100}); lo.sort((a,b)=>a.i-b.i); }
     }
     let pl='0,'+y(0).toFixed(1);
     lo.forEach(q=>{ pl+=' '+((q.i+1)*cw).toFixed(1)+','+y(q.v).toFixed(1); });
@@ -995,7 +1008,7 @@ function renderCurve(){
   pts.forEach(p=> pp+=' '+((p.i+1)*cw).toFixed(1)+','+y(p.plan).toFixed(1));
   s+='<polyline points="'+pp+'" fill="none" stroke="var(--c-plan)" stroke-width="1.8" stroke-linejoin="round"/>';
   segs.forEach(g=>{
-    const v=valueAt(pts,g.i1,'plan'); if(v==null||v<0.4) return;
+    const v=planAtMonthEnd(pts,g.i1); if(v==null||v<0.4) return;
     const x=clamp((g.i1+1)*cw,14,w-3);
     s+='<text x="'+(x-3).toFixed(1)+'" y="'+(y(v)-5).toFixed(1)+'" text-anchor="end" font-size="9" font-family="IBM Plex Mono, monospace" fill="var(--c-plan)">'+v.toFixed(0)+'</text>';
   });
@@ -1029,7 +1042,7 @@ function renderMTab(){
     const dec = width>=34?1:(width>=21?0:-1);
     const fmt=v=> (v==null||dec<0)?'':v.toFixed(dec);
     const mk=(row,cls,txt)=>{ const c=el('div','mcell '+cls,txt); c.style.left=left+'px'; c.style.width=width+'px'; row.appendChild(c); return c; };
-    mk(r1,'p', fmt(valueAt(pts,g.i1,'plan')));
+    mk(r1,'p', fmt(planAtMonthEnd(pts,g.i1)));
     mk(r2,'a', fmt(valueAt(pts,g.i1,'act')));
   });
   box.append(r1,r2);
@@ -1066,7 +1079,7 @@ function renderMonthOnly(){
   segs.forEach((g,i)=>{
     const width=(g.i1-g.i0+1)*cw, dec = width>=34?1:(width>=21?0:-1);
     const fmt=v=> (v==null||dec<0)?'':v.toFixed(dec);
-    if(rows[0].children[i]) rows[0].children[i].textContent=fmt(valueAt(pts,g.i1,'plan'));
+    if(rows[0].children[i]) rows[0].children[i].textContent=fmt(planAtMonthEnd(pts,g.i1));
     if(rows[1].children[i]) rows[1].children[i].textContent=fmt(valueAt(pts,g.i1,'act'));
   });
 }
@@ -2029,7 +2042,7 @@ function openHelpModal(){
       '<dt>予定</dt><dd>工種の比率と線の配置から週単位で自動計算します</dd>'+
       '<dt>週ごとの入力</dt><dd>表の下にある水色の欄（印刷されません）に週末の累計%を直接入れて線を上書きできます。空欄にすると工程管理表の数量、それも無ければ工程線の配置から自動計算します</dd>'+
       '<dt>月の数字</dt><dd>週の線から自動で算出され、こちらだけが印刷されます</dd>'+
-      '<dt>上下限</dt><dd>各時点の予定出来高の±10%（ポイント）を許容範囲として示します。下限は予定が100%に達した後、工期末の2週間前までに100%となるよう引き上げます</dd>'+
+      '<dt>上下限</dt><dd>各時点の予定出来高の±10%（ポイント）を許容範囲として示します。下限は予定が100%に達した後、工期末の2週間前までに100%となるよう引き上げます（諸経費を工期末まで日割りするなど、予定が100%になるのがそれより遅い場合は、予定が100%になる日に合わせます）</dd>'+
     '</dl>'+
     '<div class="help-sec">休日・検査期間・印刷</div><dl class="help-grid">'+
       '<dt>設定 → 文字の書体・大きさ</dt><dd>ゴシック・明朝・丸ゴシックと文字サイズを選べます。文字が切れるときは小さくしてください</dd>'+
