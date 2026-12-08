@@ -750,12 +750,9 @@ function computeCurve(){
   const total=state.rows.reduce((s,r)=>s+(Number(r.weight)||0),0);
   if(total>0){
     const shape = state.opts.shape==='s' ? (x=>x*x*(3-2*x)) : (x=>x);
-    const linear=x=>x;
     state.rows.forEach(r=>{
       const w=(Number(r.weight)||0)/total;
       if(!w||!r.tasks.length) return;
-      // 諸経費などは工期中に均等に発生するので、S字ではなく日割り（直線）で計上する
-      const shp = /共通仮設費|現場管理費|一般管理費|諸経費|現場経費/.test(r.name||'') ? linear : shape;
       const segsL=r.tasks.map(t=>{
         let a=clamp(idxOf(t.s),0,n-1), b=clamp(idxOf(t.e),0,n-1);
         if(b<a){const x=a;a=b;b=x;}
@@ -767,7 +764,7 @@ function computeCurve(){
       const grand=segsL.reduce((s,l)=>s+l.length,0)||1;
       segsL.forEach(list=>{
         const share=w*(list.length/grand), m=list.length;
-        list.forEach((di,k)=>{ daily[di]+=share*(shp((k+1)/m)-shp(k/m)); });
+        list.forEach((di,k)=>{ daily[di]+=share*(shape((k+1)/m)-shape(k/m)); });
       });
     });
   }
