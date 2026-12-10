@@ -812,7 +812,8 @@ function renderMonthLines(){
   const cw=state.opts.cw, w=W();
   let s='';
   segs.forEach(g=>{ if(g.i0>0){ const x=(g.i0*cw).toFixed(2);
-    s+='<line x1="'+x+'" y1="0" x2="'+x+'" y2="100%" stroke="var(--c-line-strong)" stroke-width="1" shape-rendering="crispEdges"/>'; } });
+    // 日の細線や休日の色に埋もれないよう、少し濃く太めにする
+    s+='<line x1="'+x+'" y1="0" x2="'+x+'" y2="100%" stroke="var(--c-text-2)" stroke-opacity=".85" stroke-width="2" shape-rendering="crispEdges"/>'; } });
   [$('#mlHead'),$('#mlBody')].forEach(svg=>{ svg.setAttribute('width',w); svg.innerHTML=s; });
 }
 
