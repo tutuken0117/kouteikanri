@@ -154,7 +154,7 @@ button,input,select{font:inherit;color:inherit}
 .pv.date{font-family:var(--f-mono);font-size:12px;white-space:nowrap}
 
 /* ---------- board ---------- */
-.board{border:2px solid color-mix(in srgb,var(--c-text-2) 85%,transparent); /* 外枠は月の区切り線と同じ太さ・色 */overflow:auto;position:relative;background:var(--c-paper)}
+.board{border:2.5px solid color-mix(in srgb,var(--c-text-2) 85%,transparent); /* 外枠は月の区切り線と同じ太さ・色。印刷の縮小(zoom 0.99…)で2px未満になると1pxに切り捨てられるため2.5pxで指定 */overflow:auto;position:relative;background:var(--c-paper)}
 .binner{display:grid;grid-template-columns:var(--leftw) max-content;width:max-content}
 .q00{position:sticky;top:0;left:0;z-index:6;background:var(--c-paper-2);border-right:1px solid var(--c-line-strong)}
 .q01{position:sticky;top:0;z-index:5;background:var(--c-paper)}
@@ -1730,9 +1730,9 @@ function preparePrint(){
   const availW=(P.w-MARGIN_X*2)*mm, availH=(P.h-MARGIN_Y*2)*mm;
   const leftw=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--leftw'))||252;
   // 用紙幅ぴったりの列幅にする
-  state.opts.cw=Math.round(clamp((availW-leftw-2)/Math.max(1,days.length),0.9,44)*100)/100;
+  state.opts.cw=Math.round(clamp((availW-leftw-5)/Math.max(1,days.length),0.9,44)*100)/100;
   setGeom(BASE_ROWH,BASE_CURVEH); render();
-  sheet.style.width=Math.ceil(leftw+W()+2)+'px';
+  sheet.style.width=Math.ceil(leftw+W()+5)+'px';
   // 高さは行高・曲線高そのものを調整して用紙に合わせる（縮小変換に頼らない＝改ページが起きない）
   setGeom(BASE_ROWH,BASE_CURVEH);
   let m=measureSheet(), rowh=BASE_ROWH, curveh=BASE_CURVEH;
@@ -1752,7 +1752,7 @@ function preparePrint(){
     setGeom(BASE_ROWH+addRow, Math.round(clamp(BASE_CURVEH+rest*0.85,BASE_CURVEH,availH*0.40)));
     m=measureSheet();
   }
-  const natW=leftw+W()+2;
+  const natW=leftw+W()+5;
   const k=Math.min(availW/natW,availH/m.h,1)*0.995;
   // zoom はレイアウト自体を縮めるため、印刷時に改ページが起きない（未対応環境は transform）
   if(ZOOM_OK){ sheet.style.zoom=k.toFixed(5); wrap.style.width=''; wrap.style.height=''; }
