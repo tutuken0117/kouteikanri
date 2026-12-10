@@ -154,7 +154,7 @@ button,input,select{font:inherit;color:inherit}
 .pv.date{font-family:var(--f-mono);font-size:12px;white-space:nowrap}
 
 /* ---------- board ---------- */
-.board{border:1px solid var(--c-line-strong);overflow:auto;position:relative;background:var(--c-paper)}
+.board{border:2px solid color-mix(in srgb,var(--c-text-2) 85%,transparent); /* 外枠は月の区切り線と同じ太さ・色 */overflow:auto;position:relative;background:var(--c-paper)}
 .binner{display:grid;grid-template-columns:var(--leftw) max-content;width:max-content}
 .q00{position:sticky;top:0;left:0;z-index:6;background:var(--c-paper-2);border-right:1px solid var(--c-line-strong)}
 .q01{position:sticky;top:0;z-index:5;background:var(--c-paper)}
