@@ -106,6 +106,8 @@ button,input,select{font:inherit;color:inherit}
 .brand{display:flex;align-items:baseline;gap:9px;padding-right:6px;border-right:1px solid var(--c-chrome-line)}
 .brand b{font-family:var(--f-disp);font-weight:900;font-size:15px;letter-spacing:.06em}
 .brand span{font-size:10px;letter-spacing:.22em;color:var(--c-chrome-2);font-family:var(--f-mono)}
+.brand .docname{font-family:var(--f-ui,inherit);letter-spacing:0;font-size:11.5px;color:var(--c-chrome-t);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand .docname.dirty::before{content:"● ";color:#E9A23B}
 .grp{display:flex;align-items:center;gap:6px}
 .grp+.grp{padding-left:11px;border-left:1px solid var(--c-chrome-line)}
 .grp>label{font-size:10.5px;letter-spacing:.1em;color:var(--c-chrome-2)}
@@ -459,7 +461,14 @@ table.kt .del:hover{color:var(--c-actual)}
 
 <div class="app">
   <header class="chrome">
-    <div class="brand"><b>工事工程管理表</b></div>
+    <div class="brand"><b>工事工程管理表</b><span class="docname" id="docName" title="">無題</span></div>
+
+    <div class="grp">
+      <button class="btn" id="fNew" title="新しい工程表（Ctrl+Alt+N）">新規</button>
+      <button class="btn" id="fOpen" title="ファイルを開く（Ctrl+O）">開く</button>
+      <button class="btn" id="fSave" title="上書き保存（Ctrl+S）">保存</button>
+      <button class="btn ghost" id="fSaveAs" title="名前を付けて保存（Ctrl+Shift+S）">名前を付けて保存</button>
+    </div>
 
     <div class="grp">
       <label>画面</label>
@@ -1819,7 +1828,7 @@ window.addEventListener('resize',()=>{ if(previewOpen) fitPreview(); });
 /* ============================================================ 保存 */
 const KEY='koutei-builder-v5';
 let saveTimer=null, undoStack=[], redoStack=[], lastSnap=null, lastPush=0;
-function persist(){ try{ localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} }
+function persist(){ try{ if(!draftPending) localStorage.setItem(KEY,JSON.stringify(state)); }catch(e){} try{ updateDocTitle(); persistDraft(); }catch(e){} }
 function snapshot(){ return JSON.stringify({meta:state.meta,cal:state.cal,rows:state.rows,actual:state.actual,wplan:state.wplan,wact:state.wact,texts:state.texts,items:state.items,iplan:state.iplan,iact:state.iact}); }
 function applySnapshot(js){
   let o; try{ o=JSON.parse(js); }catch(e){ return; }
@@ -1841,6 +1850,7 @@ function save(){
   }
   lastSnap=cur;
   clearTimeout(saveTimer); saveTimer=setTimeout(persist,300);
+  try{ updateDocTitle(); }catch(e){}
   updateUndoBtn();
 }
 function updateUndoBtn(){
@@ -1977,18 +1987,114 @@ function openCalModal(){
 }
 
 /* ---------- データ ---------- */
-function loadDataText(txt){
-  try{
-    const o=JSON.parse(txt); if(!o.rows) throw 0;
-    Object.assign(state.meta,o.meta||{}); Object.assign(state.opts,o.opts||{});
-    if(o.cal) Object.assign(state.cal,o.cal);
-    state.rows=o.rows.map(r=>({acts:[],...r})); state.actual=o.actual||{};
-    state.wplan=o.wplan||{}; state.wact=o.wact||{}; state.texts=o.texts||[];
-    state.items=o.items||[]; state.iplan=o.iplan||{}; state.iact=o.iact||{};
-    migrateNotes(); forceFixedOpts(); applyMeta(); syncToggles(); setPageCSS(); applyFont(); sel=null; selText=null;
-    setView(state.opts.view||'chart'); save(); toast('読み込みました');
-    return true;
-  }catch(e){ toast('データの形式が正しくありません'); return false; }
+/* ---------- ファイル（普通のソフトと同じく：起動時はまっさら、好きな場所に保存） ---------- */
+const DRAFT_KEY='koutei-draft-v1';           // 保存し忘れた作業の控え（名前・未保存かどうか）
+let docHandle=null, docName='', cleanSnap='', draftPending=false;
+const FS_OK = 'showSaveFilePicker' in window && 'showOpenFilePicker' in window;
+const FILE_TYPES=[{description:'工程表データ', accept:{'application/json':['.json']}}];
+// 表示幅・画面倍率・表示中の画面は文書の変更に数えない
+function docSnap(){ const {cw,zoom,view,...o}=state.opts; return snapshot()+JSON.stringify(o); }
+function isDirty(){ return docSnap()!==cleanSnap; }
+function markClean(){ cleanSnap=docSnap(); updateDocTitle(); persistDraft(); }
+function updateDocTitle(){
+  const n=$('#docName'); if(!n) return;
+  const nm=docName||'無題', d=isDirty();
+  n.textContent=nm; n.title=nm+(d?'（未保存の変更あり）':''); n.classList.toggle('dirty',d);
+  document.title=(d?'● ':'')+nm+' - 工事工程管理表';
+}
+function persistDraft(){ if(draftPending) return; try{ localStorage.setItem(DRAFT_KEY,JSON.stringify({name:docName,dirty:isDirty()})); }catch(e){} }
+function resetHistory(){ undoStack.length=0; redoStack.length=0; lastSnap=snapshot(); updateUndoBtn(); }
+function blankState(){
+  const t=new Date();
+  state.meta={ name:'', owner:'', contractor:'筒賀建設株式会社',
+    start: iso(new Date(t.getFullYear(),t.getMonth(),1)), end: iso(new Date(t.getFullYear(),t.getMonth()+6,0)), inspect:14 };
+  state.cal={ base:'sun', jp:true, off:(()=>{const o={};CAL2026.forEach(k=>o[k]=1);return o;})(), work:{} };
+  state.rows=[]; state.actual={}; state.wplan={}; state.wact={}; state.texts=[]; state.items=[]; state.iplan={}; state.iact={};
+  state.opts={ cw:10, shape:'s', workday:true, paper:'A3', unit:'week', band:true, bandPct:10, zoom:state.opts.zoom||1, font:'gothic', fontScale:1, view:'chart' };
+  forceFixedOpts();
+}
+function refreshAll(){
+  migrateNotes(); forceFixedOpts(); applyMeta(); syncToggles(); setPageCSS(); applyFont(); sel=null; selText=null;
+  setView(state.opts.view||'chart'); persist();
+}
+function applyDocObject(o){
+  blankState();
+  Object.assign(state.meta,o.meta||{}); Object.assign(state.opts,o.opts||{});
+  if(o.cal) Object.assign(state.cal,o.cal);
+  state.rows=(o.rows||[]).map(r=>({acts:[],...r})); state.actual=o.actual||{};
+  state.wplan=o.wplan||{}; state.wact=o.wact||{}; state.texts=o.texts||[];
+  state.items=o.items||[]; state.iplan=o.iplan||{}; state.iact=o.iact||{};
+}
+function confirmDiscard(){ return !isDirty() || confirm('「'+(docName||'無題')+'」の変更が保存されていません。保存せずに続けますか？'); }
+function newDoc(){
+  if(!confirmDiscard()) return;
+  blankState(); docHandle=null; docName=''; refreshAll(); resetHistory(); markClean();
+  requestAnimationFrame(fit); toast('新しい工程表です');
+}
+/* 読込（ファイル・ドロップ・貼り付け共通）。name/handle があればその文書として開く */
+function loadDataText(txt,name,handle){
+  let o; try{ o=JSON.parse(txt); if(!o||!o.rows) throw 0; }catch(e){ toast('工程表のデータではありません'); return false; }
+  applyDocObject(o); docHandle=handle||null; docName=name||'';
+  refreshAll(); resetHistory(); markClean(); requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
+  toast('読み込みました'+(name?'：'+name:''));
+  return true;
+}
+async function openFromHandle(h){
+  const f=await h.getFile(); return loadDataText(await f.text(), f.name, h);
+}
+async function openDoc(){
+  if(!confirmDiscard()) return;
+  if(FS_OK){
+    try{ const [h]=await window.showOpenFilePicker({types:FILE_TYPES,multiple:false}); await openFromHandle(h); }
+    catch(e){ if(e&&e.name!=='AbortError') toast('開けませんでした'); }
+    return;
+  }
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json,.json';
+  inp.onchange=()=>{ const f=inp.files[0]; if(!f) return; f.text().then(t=>loadDataText(t,f.name,null)); };
+  inp.click();
+}
+function docText(){ return JSON.stringify(state,null,1); }
+function suggestName(){ return docName || ((state.meta.name||'工程表').replace(/[\\/:*?"<>|\s　]+/g,'_').slice(0,60)+'.json'); }
+async function writeTo(h){
+  const w=await h.createWritable(); await w.write(docText()); await w.close();
+}
+async function saveDoc(asNew){
+  if(FS_OK){
+    try{
+      let h=docHandle;
+      if(asNew||!h){ h=await window.showSaveFilePicker({suggestedName:suggestName(),types:FILE_TYPES}); }
+      await writeTo(h); docHandle=h; docName=h.name; markClean(); toast('保存しました：'+h.name);
+      return true;
+    }catch(e){ if(e&&e.name!=='AbortError') toast('保存できませんでした'); return false; }
+  }
+  // 古いブラウザ：ダウンロードとして保存
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([docText()],{type:'application/json'}));
+  a.download=suggestName(); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  docName=a.download; markClean(); toast('ダウンロードフォルダに保存しました');
+  return true;
+}
+$('#fNew').addEventListener('click',newDoc);
+$('#fOpen').addEventListener('click',openDoc);
+$('#fSave').addEventListener('click',()=>saveDoc(false));
+$('#fSaveAs').addEventListener('click',()=>saveDoc(true));
+window.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)) return;
+  const k=e.key.toLowerCase();
+  if(k==='s'){ e.preventDefault(); saveDoc(e.shiftKey); }
+  else if(k==='o'){ e.preventDefault(); openDoc(); }
+  else if(k==='n' && e.altKey){ e.preventDefault(); newDoc(); }
+},true);
+// 保存していない変更があるまま閉じようとしたら確認
+window.addEventListener('beforeunload',e=>{ if(isDirty()){ e.preventDefault(); e.returnValue=''; } });
+// エクスプローラーで .json を「このアプリで開く」としたとき
+if('launchQueue' in window){
+  window.launchQueue.setConsumer(async p=>{
+    if(!p.files||!p.files.length) return;
+    if(!confirmDiscard()) return;
+    try{ await openFromHandle(p.files[0]); }catch(e){ toast('開けませんでした'); }
+  });
 }
 /* 保存しておいた .json を画面にドラッグ＆ドロップすると、そのまま読み込む */
 (function(){
@@ -2001,45 +2107,36 @@ function loadDataText(txt){
   window.addEventListener('dragenter',e=>{ if(!isFile(e)) return; e.preventDefault(); depth++; showTip(true); });
   window.addEventListener('dragover',e=>{ if(!isFile(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; });
   window.addEventListener('dragleave',e=>{ if(!isFile(e)) return; if(--depth<=0){ depth=0; showTip(false); } });
-  window.addEventListener('drop',e=>{
+  window.addEventListener('drop',async e=>{
     if(!isFile(e)) return; e.preventDefault(); depth=0; showTip(false);
-    const f=e.dataTransfer.files[0]; if(!f) return;
+    const it=e.dataTransfer.items&&e.dataTransfer.items[0], f=e.dataTransfer.files[0]; if(!f) return;
     if(!/\.json$/i.test(f.name)){ toast('.json ファイルをドロップしてください'); return; }
-    if(!confirm('「'+f.name+'」を読み込みます。いまの画面の内容は置き換わります。よろしいですか？')) return;
-    const rd=new FileReader(); rd.onload=()=>{ if(loadDataText(rd.result)) closeModal(); }; rd.readAsText(f);
+    if(!confirmDiscard()) return;
+    // 対応ブラウザでは、ドロップしたファイルそのものに上書き保存できるようにする
+    let h=null; try{ if(it&&it.getAsFileSystemHandle){ const x=await it.getAsFileSystemHandle(); if(x&&x.kind==='file') h=x; } }catch(err){}
+    const txt=await f.text(); if(loadDataText(txt,f.name,h)) closeModal();
   });
 })();
 function openDataModal(){
   openModal(
     '<h2>データの保存・読込</h2>'+
-    '<p>下のテキストをコピーして保管すれば、いつでもこの工程表を復元できます。貼り付けて「読込」で復元します。保存した .json ファイルは、画面のどこにドラッグ＆ドロップしても読み込めます。編集内容はこのブラウザに自動保存されています。</p>'+
+    '<p>ふだんは画面上の「保存」「開く」を使ってください。ここでは、工程表のデータをテキストとしてコピーしたり、貼り付けて「読込」で復元したりできます。保存した .json ファイルは、画面のどこにドラッグ＆ドロップしても開けます。</p>'+
     '<textarea id="dataArea" spellcheck="false" style="height:210px"></textarea>'+
     '<div class="row">'+
       '<button class="mini" id="dCopy">コピー</button><button class="mini" id="dLoad">読込</button>'+
       '<button class="mini" id="dFile">ファイルに保存</button>'+
       '<label class="mini" style="text-align:center;cursor:pointer">ファイルから読込<input type="file" id="dOpen" accept="application/json,.json" style="display:none"></label>'+
-      '<button class="mini danger" id="dReset">全消去してやり直す</button><button class="mini" id="dClose">閉じる</button>'+
+      '<button class="mini danger" id="dReset">新しい工程表にする</button><button class="mini" id="dClose">閉じる</button>'+
     '</div>');
   $('#dataArea').value=JSON.stringify(state,null,1);
   $('#dCopy').onclick=()=>{ const a=$('#dataArea'); a.select();
     (navigator.clipboard?navigator.clipboard.writeText(a.value):Promise.reject()).then(()=>toast('コピーしました'),
       ()=>{ try{document.execCommand('copy');toast('コピーしました');}catch(e){toast('手動でコピーしてください');} }); };
-  $('#dLoad').onclick=()=>{ if(loadDataText($('#dataArea').value)) closeModal(); };
-  $('#dFile').onclick=()=>{ try{
-      const a=document.createElement('a');
-      a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,1)],{type:'application/json'}));
-      a.download=(state.meta.name||'工程表')+'.json'; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-      toast('ダウンロードが始まらない場合は、上のテキストをコピーして保存してください');
-    }catch(e){ toast('この環境では保存できません。上のテキストをコピーしてください'); } };
+  $('#dLoad').onclick=()=>{ if(!confirmDiscard()) return; if(loadDataText($('#dataArea').value,'',null)) closeModal(); };
+  $('#dFile').onclick=()=>{ closeModal(); saveDoc(true); };
   $('#dOpen').onchange=ev=>{ const f=ev.target.files[0]; if(!f) return;
-    const rd=new FileReader(); rd.onload=()=>{ $('#dataArea').value=rd.result; $('#dLoad').click(); }; rd.readAsText(f); };
-  $('#dReset').onclick=()=>{ if(!confirm('すべての入力を消去して初期状態に戻します。よろしいですか？')) return;
-    try{localStorage.removeItem(KEY);}catch(e){}
-    state.actual={}; state.wplan={}; state.wact={}; state.texts=[]; state.meta.name=state.meta.owner='';
-    state.items=[]; state.iplan={}; state.iact={};
-    state.cal.off={}; CAL2026.forEach(k=>state.cal.off[k]=1); state.cal.work={};
-    seed(); applyMeta(); sel=null; selText=null; setView(state.opts.view||'chart'); save(); closeModal(); toast('初期化しました'); };
+    if(!confirmDiscard()) return; f.text().then(t=>{ if(loadDataText(t,f.name,null)) closeModal(); }); };
+  $('#dReset').onclick=()=>{ closeModal(); newDoc(); };
   $('#dClose').onclick=closeModal;
 }
 
@@ -2091,13 +2188,35 @@ let toastTimer=null;
 function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),2800); }
 
 /* ============================================================ boot */
-const restored=load();
-forceFixedOpts();
-if(!restored) seed();
+// 起動時は普通のソフトと同じく「まっさら（無題）」で開く。
+// 前回、保存せずに閉じた作業がこのパソコンに残っていれば、開くかどうかを聞く。
+let draftInfo=null; try{ draftInfo=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null'); }catch(e){}
+const hadDraft=load();
+const draftData=hadDraft? JSON.stringify(state) : null;
+const draftUnsaved=hadDraft && (!draftInfo || draftInfo.dirty);   // 控え情報が無い＝前の版で使っていたデータ
+draftPending=draftUnsaved;
+blankState();
 applyMeta(); syncToggles(); setPageCSS(); applyFont(); buildDays(); render(); applyScreenZoom();
 setView(state.opts.view||'chart');
-lastSnap=snapshot(); updateUndoBtn();
-requestAnimationFrame(()=>{ if(!restored||!state.opts.cw||state.opts.cw<3) fit(); });
+lastSnap=snapshot(); updateUndoBtn(); cleanSnap=docSnap(); updateDocTitle();
+requestAnimationFrame(fit);
+if(draftUnsaved){
+  let nm=(draftInfo&&draftInfo.name)||''; try{ if(!nm) nm=JSON.parse(draftData).meta.name||''; }catch(e){}
+  openModal('<h2>保存していない作業があります</h2>'+
+    '<p>前回、保存せずに閉じた工程表'+(nm?'「'+esc(nm)+'」':'')+'が残っています。開きますか？<br>開かない場合は消えます。</p>'+
+    '<div class="row"><button class="mini" id="rvOpen">開く</button><button class="mini danger" id="rvDrop">開かずに消す</button></div>');
+  // 閉じただけ（どちらも選ばない）なら、控えは次回までそのまま残す
+  const done=()=>{ draftPending=false; };
+  $('#rvOpen').onclick=()=>{
+    done(); applyDocObject(JSON.parse(draftData)); docHandle=null; docName=(draftInfo&&draftInfo.name)||'';
+    refreshAll(); resetHistory(); cleanSnap=''; updateDocTitle(); persistDraft(); closeModal();
+    requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
+    toast('前回の作業を開きました。「保存」で好きな場所に保存してください');
+  };
+  $('#rvDrop').onclick=()=>{ done(); persist(); markClean(); closeModal(); };
+}else{
+  persist(); markClean();
+}
 })();
 </script>
 
