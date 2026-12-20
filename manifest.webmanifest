@@ -9,7 +9,8 @@
   "background_color": "#11161E",
   "theme_color": "#1D4E7C",
   "file_handlers": [
-    { "action": "./", "accept": { "application/json": [".json"] } }
+    { "action": "./", "accept": { "application/x-koutei": [".koutei"], "application/json": [".json"] },
+      "icons": [ { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" } ] }
   ],
   "launch_handler": { "client_mode": "focus-existing" },
   "icons": [

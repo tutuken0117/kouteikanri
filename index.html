@@ -1991,7 +1991,8 @@ function openCalModal(){
 const DRAFT_KEY='koutei-draft-v1';           // 保存し忘れた作業の控え（名前・未保存かどうか）
 let docHandle=null, docName='', cleanSnap='', draftPending=false;
 const FS_OK = 'showSaveFilePicker' in window && 'showOpenFilePicker' in window;
-const FILE_TYPES=[{description:'工程表データ', accept:{'application/json':['.json']}}];
+// 工程表ファイルは専用の拡張子 .koutei（中身はJSON）。ダブルクリックでこのアプリが開くようにするため。前の .json も開ける
+const FILE_TYPES=[{description:'工程表ファイル', accept:{'application/x-koutei':['.koutei']}},{description:'工程表データ（JSON）', accept:{'application/json':['.json']}}];
 // 表示幅・画面倍率・表示中の画面は文書の変更に数えない
 function docSnap(){ const {cw,zoom,view,...o}=state.opts; return snapshot()+JSON.stringify(o); }
 function isDirty(){ return docSnap()!==cleanSnap; }
@@ -2049,12 +2050,15 @@ async function openDoc(){
     catch(e){ if(e&&e.name!=='AbortError') toast('開けませんでした'); }
     return;
   }
-  const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json,.json';
+  const inp=document.createElement('input'); inp.type='file'; inp.accept='.koutei,.json,application/json';
   inp.onchange=()=>{ const f=inp.files[0]; if(!f) return; f.text().then(t=>loadDataText(t,f.name,null)); };
   inp.click();
 }
 function docText(){ return JSON.stringify(state,null,1); }
-function suggestName(){ return docName || ((state.meta.name||'工程表').replace(/[\\/:*?"<>|\s　]+/g,'_').slice(0,60)+'.json'); }
+function suggestName(){
+  const base=(docName||state.meta.name||'工程表').replace(/\.(json|koutei)$/i,'').replace(/[\\/:*?"<>|\s　]+/g,'_').slice(0,60);
+  return base+'.koutei';
+}
 async function writeTo(h){
   const w=await h.createWritable(); await w.write(docText()); await w.close();
 }
@@ -2101,7 +2105,7 @@ if('launchQueue' in window){
   const isFile=e=>e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   let tip=null, depth=0;
   const showTip=on=>{
-    if(on && !tip){ tip=document.createElement('div'); tip.className='drop-tip'; tip.textContent='ここに離すと工程表データ（.json）を読み込みます'; document.body.appendChild(tip); }
+    if(on && !tip){ tip=document.createElement('div'); tip.className='drop-tip'; tip.textContent='ここに離すと工程表ファイル（.koutei / .json）を開きます'; document.body.appendChild(tip); }
     if(!on && tip){ tip.remove(); tip=null; }
   };
   window.addEventListener('dragenter',e=>{ if(!isFile(e)) return; e.preventDefault(); depth++; showTip(true); });
@@ -2110,7 +2114,7 @@ if('launchQueue' in window){
   window.addEventListener('drop',async e=>{
     if(!isFile(e)) return; e.preventDefault(); depth=0; showTip(false);
     const it=e.dataTransfer.items&&e.dataTransfer.items[0], f=e.dataTransfer.files[0]; if(!f) return;
-    if(!/\.json$/i.test(f.name)){ toast('.json ファイルをドロップしてください'); return; }
+    if(!/\.(json|koutei)$/i.test(f.name)){ toast('工程表ファイル（.koutei / .json）をドロップしてください'); return; }
     if(!confirmDiscard()) return;
     // 対応ブラウザでは、ドロップしたファイルそのものに上書き保存できるようにする
     let h=null; try{ if(it&&it.getAsFileSystemHandle){ const x=await it.getAsFileSystemHandle(); if(x&&x.kind==='file') h=x; } }catch(err){}
@@ -2125,7 +2129,7 @@ function openDataModal(){
     '<div class="row">'+
       '<button class="mini" id="dCopy">コピー</button><button class="mini" id="dLoad">読込</button>'+
       '<button class="mini" id="dFile">ファイルに保存</button>'+
-      '<label class="mini" style="text-align:center;cursor:pointer">ファイルから読込<input type="file" id="dOpen" accept="application/json,.json" style="display:none"></label>'+
+      '<label class="mini" style="text-align:center;cursor:pointer">ファイルから読込<input type="file" id="dOpen" accept=".koutei,.json,application/json" style="display:none"></label>'+
       '<button class="mini danger" id="dReset">新しい工程表にする</button><button class="mini" id="dClose">閉じる</button>'+
     '</div>');
   $('#dataArea').value=JSON.stringify(state,null,1);
