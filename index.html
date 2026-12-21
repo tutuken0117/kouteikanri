@@ -135,7 +135,8 @@ button,input,select{font:inherit;color:inherit}
 .hint{font-size:11px;color:var(--c-chrome-2);font-family:var(--f-mono)}
 
 /* ---------- stage & sheet ---------- */
-.stage{padding:18px 18px 110px;display:flex;justify-content:center;overflow:auto}
+.stage{padding:18px 18px 18px;display:flex;justify-content:center;overflow:auto}
+@media screen{ body:not(.measuring):not(.pvmode):not(.kprint) .board{padding-bottom:var(--board-extra,0px)} }
 .sheet{font-family:var(--f-sheet);background:var(--c-paper);border:1px solid var(--c-edge);box-shadow:0 10px 34px -12px var(--c-shadow);
   width:100%;max-width:1600px;padding:14px 16px 12px;display:flex;flex-direction:column;gap:9px}
 .sheet-head{border-bottom:2px solid var(--c-text);padding-bottom:6px}
@@ -1137,12 +1138,25 @@ function applyScreenZoom(){
   const zv=$('#zoomVal'); if(zv) zv.textContent=Math.round(z*100)+'%';
   layoutBoard();
 }
+/* 工程表の枠を「画面の下端まで」の高さに固定し、中だけをスクロールさせる。
+   ページ全体はスクロールさせないので、月・日の見出しと工種の列は縮小しても常に見えたまま。
+   下には余白を足して、最後の行（出来高の表）を画面の上の方まで持ってこられるようにする。 */
 function layoutBoard(){
   const bd=$('#board'); if(!bd) return;
-  const z=clamp(state.opts.zoom||1,0.5,2);
-  bd.style.maxHeight='none';
-  const top=bd.getBoundingClientRect().top;
-  bd.style.maxHeight = Math.max(220,(window.innerHeight-top-28)/z)+'px';
+  const B=document.body.classList;
+  if(B.contains('measuring')||B.contains('pvmode')||B.contains('kprint')) return;
+  if($('#stage').style.display==='none') return;
+  bd.style.height=''; bd.style.maxHeight='none'; bd.style.setProperty('--board-extra','0px');
+  const r=bd.getBoundingClientRect(), sy=(document.scrollingElement||document.documentElement).scrollTop;
+  const leg=$('#footLegend'), legH=leg?leg.getBoundingClientRect().height:0;
+  const ratio=bd.offsetHeight? r.height/bd.offsetHeight : clamp(state.opts.zoom||1,0.5,2);   // 画面の縮小率（見た目px / CSS px）
+  const vis=Math.max(180, window.innerHeight-(r.top+sy)-legH-34);
+  const h=vis/ratio;
+  bd.style.height=h+'px'; bd.style.maxHeight=h+'px';
+  bd.style.setProperty('--board-extra',Math.round(h*0.45)+'px');
+  // それでもページ全体がはみ出すなら、その分だけ枠を縮めてページはスクロールさせない
+  const se=document.scrollingElement||document.documentElement, over=se.scrollHeight-window.innerHeight;
+  if(over>0){ const h2=Math.max(180/ratio,h-over/ratio-2); bd.style.height=h2+'px'; bd.style.maxHeight=h2+'px'; }
 }
 function render(){ buildDays(); setVars(); renderBG(); renderHead(); renderRows(); renderCurve(); renderMTab(); renderPrintBars(); updateHint(); syncInspector(); layoutBoard(); }
 
