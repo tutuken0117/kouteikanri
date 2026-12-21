@@ -1,8 +1,8 @@
 /* 工事工程管理表：オフラインでも開けるようにするサービスワーカー
    ・アプリ本体はネット優先（つながる時は常に最新版、つながらない時は保存しておいた版）
    ・Google Fonts は一度読み込んだものを保存して使う */
-const CACHE = 'koutei-v2';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'koutei-v3';
+const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
