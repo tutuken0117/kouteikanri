@@ -2210,10 +2210,14 @@ window.addEventListener('keydown',e=>{
   else if(k==='o'){ e.preventDefault(); openDoc(); }
   else if(k==='n' && e.altKey){ e.preventDefault(); newDoc(); }
 },true);
-// ×で閉じるときは聞かない。ファイルの工程表は自動で上書き済み、無題の工程表は次回起動時にそのまま続きが開く。
-// 書き込みが間に合っていない・上書きできなかったときだけ確認する
-window.addEventListener('beforeunload',e=>{ if(docHandle && isDirty()){ e.preventDefault(); e.returnValue=''; } });
-window.addEventListener('pagehide',()=>{ try{ persist(); }catch(e){} });
+// ×で閉じるとき：ファイルの工程表は自動で上書き済みなので聞かない。
+// 無題の工程表に保存していない変更があるときだけ、閉じてよいか確認する（Chrome の決まった文言の確認が出る）。
+window.addEventListener('beforeunload',e=>{ if(isDirty()){ try{ autoSave(); }catch(_){} e.preventDefault(); e.returnValue=''; } });
+// 自分で閉じた（確認で「離れる」を選んだ）ときは、残っている作業を次回に持ち越さない。
+// 持ち越すのは、ファイルへの上書きができていない場合だけ（強制終了時は pagehide が来ないので控えが残る）。
+window.addEventListener('pagehide',()=>{
+  try{ if(draftPending) return; localStorage.setItem(DRAFT_KEY,JSON.stringify({name:docName,dirty:!!(docHandle&&isDirty())})); }catch(e){}
+});
 // エクスプローラーで工程表ファイルをダブルクリックしたとき
 var launchedWithFile=false;
 if('launchQueue' in window){
@@ -2319,7 +2323,7 @@ function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show')
 
 /* ============================================================ boot */
 // 起動時は普通のソフトと同じく「まっさら（無題）」で開く。
-// 前回、保存せずに閉じた無題の作業がこのパソコンに残っていれば、そのまま続きを開く。
+// 前回アプリが正常に閉じられなかったときだけ、残っていた作業を開くか聞く。
 let draftInfo=null; try{ draftInfo=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null'); }catch(e){}
 const hadDraft=load();
 const draftData=hadDraft? JSON.stringify(state) : null;
@@ -2331,14 +2335,22 @@ setView(state.opts.view||'chart');
 lastSnap=snapshot(); updateUndoBtn(); cleanSnap=docSnap(); updateDocTitle();
 requestAnimationFrame(fit);
 if(draftUnsaved){
-  // 前回、保存しないまま閉じた無題の工程表は、聞かずにそのまま続きを開く（ファイルをダブルクリックして起動したときはファイルを優先）
+  // ここに来るのは、前回アプリが正常に閉じられなかった（強制終了・停電など）ときだけ。
+  // ファイルをダブルクリックして起動したときはファイルを優先して何も聞かない。
   setTimeout(()=>{
     if(launchedWithFile || !draftPending) return;
-    draftPending=false;
-    applyDocObject(JSON.parse(draftData)); docHandle=null; docName=(draftInfo&&draftInfo.name)||''; resetAutoSave();
-    refreshAll(); resetHistory(); cleanSnap=''; updateDocTitle(); persistDraft();
-    requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
-    toast('前回の続きを開きました（まだファイルに保存していません。「保存」で保存できます）');
+    let nm=(draftInfo&&draftInfo.name)||''; try{ if(!nm) nm=JSON.parse(draftData).meta.name||''; }catch(e){}
+    openModal('<h2>前回、正常に終了しませんでした</h2>'+
+      '<p>保存されていない工程表'+(nm?'「'+esc(nm)+'」':'')+'が残っています。開きますか？<br>開かない場合は消えます。</p>'+
+      '<div class="row"><button class="mini" id="rvOpen">開く</button><button class="mini danger" id="rvDrop">開かずに消す</button></div>');
+    const done=()=>{ draftPending=false; };
+    $('#rvOpen').onclick=()=>{
+      done(); applyDocObject(JSON.parse(draftData)); docHandle=null; docName=(draftInfo&&draftInfo.name)||''; resetAutoSave();
+      refreshAll(); resetHistory(); cleanSnap=''; updateDocTitle(); persistDraft(); closeModal();
+      requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
+      toast('前回の作業を開きました。「保存」で保存してください');
+    };
+    $('#rvDrop').onclick=()=>{ done(); persist(); markClean(); closeModal(); };
   },400);
 }else{
   persist(); markClean();
