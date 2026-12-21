@@ -1649,27 +1649,38 @@ function updateKanriFoot(){
 /* 明細（工種・数量）から工種行と工程線を組み立てる。数量が入るたびに自動で呼ばれる。 */
 function applyItemsToRows(){
   if(!state.items.length) return;
-  const totR=itemTotalR(), g={};
-  state.items.forEach(it=>{ g[it.g]=(g[it.g]||0)+(Number(it.r)||0); });
+  const totR=itemTotalR(), g={}, order=[];
+  state.items.forEach(it=>{ if(!(it.g in g)){ g[it.g]=0; order.push(it.g); } g[it.g]+=(Number(it.r)||0); });
   const keep={}; state.rows.forEach(r=>keep[r.name]=r);
-  state.rows=Object.keys(g).map(name=>{
-    const old=keep[name];
-    return { id: old?old.id:uid(), name:name, weight:Math.round(g[name]/totR*1000)/10,
-             tasks: old?old.tasks:[], acts: old?old.acts:[] };
+  /* 既存の行の並び・色・工程線はそのまま。明細にだけある工種は末尾に足す */
+  const names=state.rows.map(r=>r.name).filter(n=>n in g).concat(order.filter(n=>!keep[n]));
+  state.rows=names.map((name,i)=>{
+    const old=keep[name], w=Math.round(g[name]/totR*10000)/100;
+    return old? {...old, weight:w} : {id:uid(), name:name, weight:w, color:PALETTE[i%PALETTE.length], tasks:[], acts:[]};
   });
+}
+/* 明細で数量が入った週が既存の線の外にはみ出したときだけ、線を週単位で引き直す（線の細かい日付を守る） */
+function weeksOfBars(bars,ps){
+  const on=ps.map(()=>false);
+  (bars||[]).forEach(t=>{ const a=idxOf(t.s), b=idxOf(t.e); ps.forEach((g,k)=>{ if(g.i1>=Math.min(a,b) && g.i0<=Math.max(a,b)) on[k]=true; }); });
+  return on;
 }
 function autoBarsFromItems(){
   const ps=periods();
+  const der0=derivedWeekly();
   state.rows.forEach(r=>{
     const its=state.items.filter(i=>i.g===r.name);
     const allAuto=its.length&&its.every(i=>i.auto==='days');
-    const der0=derivedWeekly();
-    const mk=(store,isAct)=>{
+    const mk=(store,isAct,old)=>{
       if(allAuto){
         if(isAct){ if(!der0||der0.lastA<0) return []; return [{id:uid(),s:dateOf(ps[0].i0),e:dateOf(ps[der0.lastA].i1)}]; }
-        return [{id:uid(),s:dateOf(0),e:dateOf(workEndIdx())}];
+        return (old&&old.length)? old : [{id:uid(),s:dateOf(0),e:dateOf(workEndIdx())}];
       }
       const on=ps.map(g=> its.some(i=> Number((store[i.id]||{})[g.key])>0 ));
+      if(old&&old.length){
+        const ow=weeksOfBars(old,ps);
+        if(on.some(v=>v) && on.every((v,k)=>!v||ow[k])) return old;
+      }
       const bars=[]; let st=-1;
       on.forEach((v,k)=>{
         if(v && st<0) st=k;
@@ -1681,7 +1692,7 @@ function autoBarsFromItems(){
       });
       return bars;
     };
-    r.tasks=mk(state.iplan,false); r.acts=mk(state.iact,true);
+    r.tasks=mk(state.iplan,false,r.tasks); r.acts=mk(state.iact,true,r.acts);
   });
 }
 /* 工程管理表の内容（工種・数量・週の入力）から工程表の工種行・比率・予定線／実績線を自動で作り直す */
