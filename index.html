@@ -358,7 +358,7 @@ button,input,select{font:inherit;color:inherit}
 .help-grid dt{white-space:nowrap}
 .help-grid dd{margin:0;color:var(--c-text-2)}
 .help-sec{margin:14px 0 6px;font-family:var(--f-disp);font-weight:700;font-size:12px;letter-spacing:.14em;color:var(--c-accent);border-bottom:1px solid var(--c-line);padding-bottom:4px}
-.kanri{padding:14px 18px 90px}
+.kanri{padding:14px 18px 14px}
 .kbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .kbar b{font-family:var(--f-disp);font-size:14px;letter-spacing:.12em}
 .kbar .mini{flex:0 0 auto;padding:5px 10px}
@@ -413,7 +413,8 @@ table.kt .del:hover{color:var(--c-actual)}
 
 /* 工程管理表の印刷用（印刷の間だけ body に付く） */
 .kprint-only{display:none}
-.kprint .kwrap{overflow:visible;max-height:none;width:max-content}
+.kprint .kwrap{overflow:visible;max-height:none!important;height:auto!important;width:max-content}
+.kprint table.kt{zoom:1!important}
 .kprint table.kt th,.kprint table.kt td{position:static!important;padding:1px 3px}
 .kprint table.kt thead tr:nth-child(2) th{width:auto!important}
 .kprint table.kt input.w{width:38px}
@@ -1135,6 +1136,7 @@ function updateHint(){
 function applyScreenZoom(){
   const z=clamp(state.opts.zoom||1,0.5,2);
   $('#sheet').style.zoom = z===1? '' : z.toFixed(2);
+  layoutKanri();
   const zv=$('#zoomVal'); if(zv) zv.textContent=Math.round(z*100)+'%';
   layoutBoard();
 }
@@ -1666,7 +1668,7 @@ function renderKanri(){
   h+=foot('当週 出来高 %','',g=>{ const d=der.map[g.key]; return (d.dp||d.da)? (d.dp.toFixed(2)+' / '+d.da.toFixed(2)) : '–'; });
   h+=foot('累計 出来高 %','',g=>{ const d=der.map[g.key]; return '<span'+(d.plan>100.5?' style="color:var(--c-actual)"':'')+'>'+d.plan.toFixed(2)+'</span> / '+(d.idx<=der.lastA? d.act.toFixed(2):'–'); });
   h+='</tfoot></table>';
-  wrap.innerHTML=h; fixKanriSticky();
+  wrap.innerHTML=h; fixKanriSticky(); layoutKanri();
   $('#kSum').textContent=state.items.length+' 項目 ／ 週 '+ps.length+' 区分 ／ 計画累計 '+(der?der.map[ps[ps.length-1].key].plan.toFixed(1):'0')+'%';
   wrap.querySelectorAll('tbody input').forEach(inp=>{
     inp.addEventListener('input',()=>{
@@ -1707,6 +1709,27 @@ function renderKanri(){
   }));
 }
 /* 左側の明細欄（工種〜×）を実際の幅で固定する。決め打ちの位置だと重なって、週の列が隠れてしまうため */
+/* 工程管理表も工程表と同じく：画面の縮小を効かせ、表の枠を画面の下端までに固定して中だけスクロール。
+   見出し（日付・計画/実施）と左の明細欄は常に見えたまま。下に余白を足して最後の明細を上まで持ってこられるようにする */
+function layoutKanri(){
+  const wrap=$('#kwrap'); if(!wrap) return;
+  const B=document.body.classList;
+  if(B.contains('kprint')||B.contains('pvmode')||B.contains('measuring')) return;
+  if($('#kanri').style.display==='none') return;
+  const z=clamp(state.opts.zoom||1,0.5,2), tb=wrap.querySelector('table.kt');
+  if(tb) tb.style.zoom = z===1? '' : z.toFixed(2);
+  wrap.style.height=''; wrap.style.maxHeight='none';
+  const sp=wrap.querySelector('tr.spacer td:last-child'); if(sp) sp.style.height='';
+  const r=wrap.getBoundingClientRect(), sy=(document.scrollingElement||document.documentElement).scrollTop;
+  const note=document.querySelector('#kanri .knote2'), nH=note?note.getBoundingClientRect().height:0;
+  let h=Math.max(180, window.innerHeight-(r.top+sy)-nH-30);
+  wrap.style.height=h+'px'; wrap.style.maxHeight=h+'px';
+  const se=document.scrollingElement||document.documentElement, over=se.scrollHeight-window.innerHeight;
+  if(over>0){ h=Math.max(180,h-over-2); wrap.style.height=h+'px'; wrap.style.maxHeight=h+'px'; }
+  if(sp) sp.style.height=Math.round(h*0.45/z)+'px';
+  fixKanriSticky();
+}
+window.addEventListener('resize',layoutKanri);
 function fixKanriSticky(){
   const tb=$('#kwrap table.kt'); if(!tb) return;
   const head=tb.tHead&&tb.tHead.rows[0]; if(!head||head.cells.length<8) return;
@@ -2236,11 +2259,12 @@ window.addEventListener('pagehide',()=>{
   try{ if(draftPending) return; localStorage.setItem(DRAFT_KEY,JSON.stringify({name:docName,dirty:!!(docHandle&&isDirty())})); }catch(e){}
 });
 // エクスプローラーで工程表ファイルをダブルクリックしたとき
-var launchedWithFile=false;
+var launchedWithFile=false, bootDone=null; const bootReady=new Promise(r=>{ bootDone=r; });
 if('launchQueue' in window){
   window.launchQueue.setConsumer(async p=>{
     if(!p.files||!p.files.length) return;
     launchedWithFile=true;
+    await bootReady;   /* Chrome は起動直後（アプリの準備前）に呼ぶことがあるので、準備が終わるまで待つ */
     if(draftPending && $('#rvOpen')) closeModal();
     // 起動直後で、前回の控えが開いたファイルと同じものなら控えは不要（ファイルが正本）
     if(draftPending && draftInfo && draftInfo.name===p.files[0].name) draftPending=false;
@@ -2353,6 +2377,7 @@ applyMeta(); syncToggles(); setPageCSS(); applyFont(); buildDays(); render(); ap
 setView(state.opts.view||'chart');
 lastSnap=snapshot(); updateUndoBtn(); cleanSnap=docSnap(); updateDocTitle();
 requestAnimationFrame(fit);
+bootDone();
 if(draftUnsaved){
   // ここに来るのは、前回アプリが正常に閉じられなかった（強制終了・停電など）ときだけ。
   // ファイルをダブルクリックして起動したときはファイルを優先して何も聞かない。
