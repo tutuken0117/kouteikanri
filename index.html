@@ -2092,6 +2092,7 @@ const FILE_TYPES=[{description:'工程表ファイル', accept:{'application/x-k
 var asBusy=false, asAgain=false, asDenied=false, asOk=false;
 async function autoSave(){
   if(!FS_OK||!docHandle||asDenied||!isDirty()) return;
+  if(isEmptyDoc()) return;   /* 中身が空の状態で、既存のファイルを上書きしない */
   if(asBusy){ asAgain=true; return; }
   asBusy=true;
   try{
@@ -2111,6 +2112,7 @@ async function autoSave(){
   }catch(e){ asDenied=true; updateDocTitle(); toast('自動保存できませんでした。「保存」を押してください'); }
   asBusy=false;
 }
+function isEmptyDoc(){ return !state.rows.length && !state.items.length && !state.texts.length; }
 function resetAutoSave(){ asBusy=false; asAgain=false; asDenied=false; asOk=false; }
 function docSnap(){ const {cw,zoom,view,...o}=state.opts; return snapshot()+JSON.stringify(o); }
 function isDirty(){ return docSnap()!==cleanSnap; }
@@ -2183,6 +2185,7 @@ async function writeTo(h){
   const w=await h.createWritable(); await w.write(docText()); await w.close();
 }
 async function saveDoc(asNew){
+  if(isEmptyDoc() && !confirm('この工程表は中身が空です。このまま保存しますか？（既存のファイルを選ぶと、空の内容で上書きされます）')) return false;
   if(FS_OK){
     try{
       let h=docHandle;
@@ -2224,6 +2227,7 @@ if('launchQueue' in window){
   window.launchQueue.setConsumer(async p=>{
     if(!p.files||!p.files.length) return;
     launchedWithFile=true;
+    if(draftPending && $('#rvOpen')) closeModal();
     // 起動直後で、前回の控えが開いたファイルと同じものなら控えは不要（ファイルが正本）
     if(draftPending && draftInfo && draftInfo.name===p.files[0].name) draftPending=false;
     if(!confirmDiscard()) return;
@@ -2327,7 +2331,8 @@ function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show')
 let draftInfo=null; try{ draftInfo=JSON.parse(localStorage.getItem(DRAFT_KEY)||'null'); }catch(e){}
 const hadDraft=load();
 const draftData=hadDraft? JSON.stringify(state) : null;
-const draftUnsaved=hadDraft && (!draftInfo || draftInfo.dirty);   // 控え情報が無い＝前の版で使っていたデータ
+let draftEmpty=true; try{ const d=JSON.parse(draftData||'null'); draftEmpty=!d||!((d.rows||[]).length||(d.items||[]).length||(d.texts||[]).length); }catch(e){}
+const draftUnsaved=hadDraft && !draftEmpty && (!draftInfo || draftInfo.dirty);   // 空の控えは聞かない
 draftPending=draftUnsaved;
 blankState();
 applyMeta(); syncToggles(); setPageCSS(); applyFont(); buildDays(); render(); applyScreenZoom();
@@ -2345,10 +2350,10 @@ if(draftUnsaved){
       '<div class="row"><button class="mini" id="rvOpen">開く</button><button class="mini danger" id="rvDrop">開かずに消す</button></div>');
     const done=()=>{ draftPending=false; };
     $('#rvOpen').onclick=()=>{
-      done(); applyDocObject(JSON.parse(draftData)); docHandle=null; docName=(draftInfo&&draftInfo.name)||''; resetAutoSave();
+      done(); applyDocObject(JSON.parse(draftData)); docHandle=null; docName=''; resetAutoSave();   /* 元ファイルと取り違えないよう無題で開く */
       refreshAll(); resetHistory(); cleanSnap=''; updateDocTitle(); persistDraft(); closeModal();
       requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
-      toast('前回の作業を開きました。「保存」で保存してください');
+      toast('前回の作業を「無題」として開きました。必要なら「名前を付けて保存」してください');
     };
     $('#rvDrop').onclick=()=>{ done(); persist(); markClean(); closeModal(); };
   },400);
