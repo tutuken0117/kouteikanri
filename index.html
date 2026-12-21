@@ -342,6 +342,12 @@ button,input,select{font:inherit;color:inherit}
 .modal textarea{width:100%;height:180px;font-family:var(--f-mono);font-size:11px;background:var(--c-field);color:var(--c-text);
   border:1px solid var(--c-line-mid);border-radius:3px;padding:8px}
 .modal .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.modal .mini.primary{background:var(--c-accent-2);color:#0B121A;font-weight:700;border-color:var(--c-accent-2)}
+.modal .mtab{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+.modal .mtab th,.modal .mtab td{border:1px solid var(--c-line-mid);padding:5px 8px;text-align:right;font-family:var(--f-mono)}
+.modal .mtab th{font-family:inherit;font-size:11.5px;color:var(--c-text-2);text-align:center}
+.modal .mtab td:first-child{text-align:left;font-family:inherit}
+.modal select{background:var(--c-field);color:var(--c-text);border:1px solid var(--c-line-mid);border-radius:3px;padding:3px 6px;font:inherit;font-size:12px}
 .modal label.opt{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid var(--c-line-mid);border-radius:3px;cursor:pointer;font-size:12.5px}
 .modal label.opt:hover{background:var(--c-accent-soft)}
 .modal kbd{font-family:var(--f-mono);font-size:10.5px;background:var(--c-field);border:1px solid var(--c-line-mid);border-bottom-width:2px;border-radius:3px;padding:1px 5px}
@@ -601,6 +607,8 @@ table.kt .del:hover{color:var(--c-actual)}
       <span class="spacer"></span>
       <button class="mini" id="kUndo" style="flex:0 0 auto">↩ 戻す</button>
       <button class="mini" id="kRedo" style="flex:0 0 auto">↪ やり直す</button>
+      <button class="mini" id="kCopy" title="選んだ明細の計画数量を、選んだ期間の実施欄へ写します">計画→実施コピー</button>
+      <button class="mini" id="kMonth" title="月末時点の予定・実績の累計出来高">月別出来高（履行報告）</button>
       <button class="mini" id="kAdd">＋ 明細を追加</button>
       <button class="mini danger" id="kClear">明細を全消去</button>
     </div>
@@ -749,10 +757,11 @@ function buildDays(){
 function mondayOf(d){ const w=(d.getDay()+6)%7; return addDays(d,-w); }
 function periods(){
   if(state.opts.unit==='month') return segs.map(g=>({i0:g.i0,i1:g.i1,key:g.key,label:g.m+'月'}));
+  /* 週（月曜はじまり）。月をまたぐ週は月末で区切る → 月末の累計が履行報告にそのまま使える */
   const out=[]; let cur=null;
   days.forEach(d=>{
-    const k='W'+iso(mondayOf(d.d));
-    if(!cur||cur.key!==k){ cur={i0:d.i,i1:d.i,key:k,label:(d.d.getMonth()+1)+'/'+d.d.getDate()}; out.push(cur); }
+    const nw = !cur || d.dow===1 || d.d.getDate()===1;
+    if(nw){ const mid=(d.d.getDate()===1&&d.dow!==1&&cur); cur={i0:d.i,i1:d.i,key:'W'+iso(mid?d.d:mondayOf(d.d)),label:(d.d.getMonth()+1)+'/'+d.d.getDate()}; out.push(cur); }
     else cur.i1=d.i;
   });
   return out;
@@ -1436,6 +1445,62 @@ function setView(v){
 }
 $('#kUndo').addEventListener('click',undo);
 $('#kRedo').addEventListener('click',redo);
+/* ---------- 計画→実施コピー（諸経費など、計画どおり進むものの実績をまとめて入れる） ---------- */
+function todayPeriodIdx(ps){
+  const t=idxOf(iso(new Date()));
+  if(t<ps[0].i0) return 0;
+  const k=ps.findIndex(g=>t>=g.i0&&t<=g.i1);
+  return k<0?ps.length-1:k;
+}
+function openCopyModal(){
+  if(!state.items.length){ toast('明細がありません'); return; }
+  const ps=periods(), tk=todayPeriodIdx(ps);
+  const opt=(sel)=>ps.map((g,k)=>'<option value="'+k+'"'+(k===sel?' selected':'')+'>'+esc(g.label)+'〜'+esc(dateOf(g.i1).slice(5).replace('-','/'))+'</option>').join('');
+  const isK=it=>AUTO_RE.test(it.g+' '+it.n);
+  const manual=state.items.filter(i=>i.auto!=='days').sort((a,b)=>isK(b)-isK(a));
+  openModal('<h2>計画→実施コピー</h2><p>選んだ明細の「計画」の数量を、選んだ期間の「実施」欄にそのまま写します。諸経費のように計画どおり進むものに使います。</p>'+
+    '<div class="row" style="align-items:center"><span style="font-size:12px">期間</span>'+
+      '<select id="cpFrom">'+opt(0)+'</select><span>〜</span><select id="cpTo">'+opt(tk)+'</select>'+
+      '<button class="mini" id="cpToday" style="flex:0 0 auto">今日の週まで</button></div>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;max-height:46vh;overflow:auto;margin-top:12px">'+
+      manual.map(it=>'<label class="opt"><input type="checkbox" value="'+it.id+'"'+(AUTO_RE.test(it.g+' '+it.n)?' checked':'')+'>'+esc(it.g)+'　'+esc(it.n)+(it.k?'（'+esc(it.k)+'）':'')+'</label>').join('')+
+    '</div>'+
+    '<div class="row"><button class="mini primary" id="cpGo">実施に写す</button><button class="mini" id="cpClose">閉じる</button></div>');
+  $('#cpToday').onclick=()=>{ $('#cpTo').value=String(todayPeriodIdx(ps)); };
+  $('#cpClose').onclick=closeModal;
+  $('#cpGo').onclick=()=>{
+    let a=Number($('#cpFrom').value), b=Number($('#cpTo').value); if(b<a){ const x=a;a=b;b=x; }
+    const ids=[...$('#modal').querySelectorAll('input[type=checkbox]:checked')].map(c=>c.value);
+    if(!ids.length){ toast('明細を選んでください'); return; }
+    let n=0;
+    ids.forEach(id=>{
+      const pl=state.iplan[id]||{}; if(!state.iact[id]) state.iact[id]={};
+      for(let k=a;k<=b;k++){ const key=ps[k].key, v=Number(pl[key]); if(v>0){ state.iact[id][key]=v; n++; } }
+    });
+    closeModal(); syncFromItems(); renderKanri(); save();
+    toast(n+' マスを実施に写しました（'+ps[a].label+'〜'+ps[b].label+'）');
+  };
+}
+$('#kCopy').addEventListener('click',openCopyModal);
+/* ---------- 月別出来高（履行報告用）：月末時点の予定・実績の累計と当月分 ---------- */
+function openMonthModal(){
+  const der=derivedWeekly(); if(!der){ toast('明細がありません'); return; }
+  const ps=periods(), rows=[]; let pp=0, pa=0;
+  segs.forEach(m=>{
+    let last=-1, first=-1; ps.forEach((g,k)=>{ if(g.i1<=m.i1 && g.i1>=m.i0){ last=k; if(first<0) first=k; } });
+    if(last<0) return;
+    const d=der.map[ps[last].key], hasA=first>=0&&der.lastA>=first, ai=Math.min(last,der.lastA), da=hasA?der.map[ps[ai].key]:null;
+    const note=(hasA&&ai<last)?'<br><small style="color:var(--c-text-2)">'+dateOf(ps[ai].i1).slice(5).replace('-','/')+'時点</small>':'';
+    const pc=hasA?der.map[ps[ai].key].plan:0;
+    rows.push('<tr><td>'+m.y+'年'+m.m+'月</td><td>'+(d.plan-pp).toFixed(1)+'</td><td>'+d.plan.toFixed(1)+'</td><td>'+(hasA?(da.act-pa).toFixed(1):'–')+'</td><td>'+(hasA?da.act.toFixed(1)+note:'–')+'</td><td>'+(hasA?(da.act-pc).toFixed(1)+(ai<last?'<br><small style="color:var(--c-text-2)">同時点の予定比</small>':''):'–')+'</td></tr>');
+    pp=d.plan; if(hasA) pa=da.act;
+  });
+  openModal('<h2>月別出来高（履行報告用）</h2><p>月末時点の出来高（%）。週は月末で区切ってあるので、月末の値がそのまま出ます。実施は入力済みの週までで計算します。</p>'+
+    '<table class="mtab"><thead><tr><th>月</th><th>予定 当月</th><th>予定 累計</th><th>実績 当月</th><th>実績 累計</th><th>差（実績−予定）</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+
+    '<div class="row"><button class="mini" id="mtClose">閉じる</button></div>');
+  $('#mtClose').onclick=closeModal;
+}
+$('#kMonth').addEventListener('click',openMonthModal);
 $('#kAdd').addEventListener('click',()=>{
   state.items.push({id:uid(),g:state.items.length?state.items[state.items.length-1].g:'',n:'',k:'',q:1,u:'',r:0});
   renderKanri(); syncFromItems(); save();
