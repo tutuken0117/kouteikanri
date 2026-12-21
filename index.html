@@ -2126,9 +2126,9 @@ const FS_OK = 'showSaveFilePicker' in window && 'showOpenFilePicker' in window;
 const FILE_TYPES=[{description:'工程表ファイル', accept:{'application/x-koutei':['.koutei']}},{description:'工程表データ（JSON）', accept:{'application/json':['.json']}}];
 // 表示幅・画面倍率・表示中の画面は文書の変更に数えない
 /* ---------- 自動保存：ファイルとして開いている（保存したことがある）工程表は、変更のたびにそのファイルへ上書きする ---------- */
-var asBusy=false, asAgain=false, asDenied=false, asOk=false;
+var asBusy=false, asAgain=false, asDenied=false, asOk=false, asHold=false;   /* asHold: 開いている最中は自動保存しない */
 async function autoSave(){
-  if(!FS_OK||!docHandle||asDenied||!isDirty()) return;
+  if(asHold||!FS_OK||!docHandle||asDenied||!isDirty()) return;
   if(isEmptyDoc()) return;   /* 中身が空の状態で、既存のファイルを上書きしない */
   if(asBusy){ asAgain=true; return; }
   asBusy=true;
@@ -2194,8 +2194,8 @@ function newDoc(){
 /* 読込（ファイル・ドロップ・貼り付け共通）。name/handle があればその文書として開く */
 function loadDataText(txt,name,handle){
   let o; try{ o=JSON.parse(txt); if(!o||!o.rows) throw 0; }catch(e){ toast('工程表のデータではありません'); return false; }
-  applyDocObject(o); docHandle=handle||null; docName=name||''; resetAutoSave();
-  refreshAll(); resetHistory(); markClean(); requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
+  asHold=true; applyDocObject(o); docHandle=handle||null; docName=name||''; resetAutoSave();
+  try{ refreshAll(); resetHistory(); markClean(); }finally{ asHold=false; } requestAnimationFrame(()=>{ if(!state.opts.cw||state.opts.cw<3) fit(); });
   toast('読み込みました'+(name?'：'+name:''));
   return true;
 }
